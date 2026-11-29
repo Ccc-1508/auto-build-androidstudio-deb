@@ -135,3 +135,17 @@ jobs:
           name: android-studio-deb-${{ steps.version_check.outputs.latest_version }}
           path: "*.deb"
           if-no-files-found: error
+      - name: Create Release and Upload Deb
+        if: steps.version_check.outputs.should_build == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version_check.outputs.latest_version }}
+          name: Android Studio ${{ steps.version_check.outputs.latest_version }}
+          body: |
+            自动构建的 Android Studio Debian 包。
+            版本：${{ steps.version_check.outputs.latest_version }}
+          files: "*.deb"
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
