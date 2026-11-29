@@ -1,9 +1,12 @@
 name: Auto Build Android Studio Deb
 
-on:
+on:  
   workflow_dispatch:        # 支持在 GitHub 页面手动点击触发
   schedule:
     - cron: '0 6 * * *'     # 每天 UTC 时间 06:00 自动检查一次
+
+permissions:
+  contents: write    # 允许推送提交和创建 Release
 
 jobs:
   check-and-build:
