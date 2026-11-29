@@ -63,16 +63,6 @@ jobs:
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Update version file
-        if: steps.version_check.outputs.should_build == 'true'
-        run: |
-          echo "${{ steps.version_check.outputs.latest_version }}" > version.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add version.txt
-          git commit -m "chore: bump Android Studio version to ${{ steps.version_check.outputs.latest_version }}"
-          git push
-
       - name: Install packaging dependencies
         if: steps.version_check.outputs.should_build == 'true'
         run: |
@@ -161,6 +151,7 @@ jobs:
           name: android-studio-deb-${{ steps.version_check.outputs.latest_version }}
           path: "*.deb"
           if-no-files-found: error
+          
       - name: Create Release and Upload Deb
         if: steps.version_check.outputs.should_build == 'true'
         uses: softprops/action-gh-release@v2
@@ -175,3 +166,13 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update version file
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          echo "${{ steps.version_check.outputs.latest_version }}" > version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git commit -m "chore: bump Android Studio version to ${{ steps.version_check.outputs.latest_version }}"
+          git push
