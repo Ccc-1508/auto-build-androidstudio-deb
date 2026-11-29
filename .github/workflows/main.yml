@@ -85,35 +85,45 @@ jobs:
         run: |
           VERSION="${{ steps.version_check.outputs.latest_version }}"
           
-          # 重新从 JSON 中精确提取该版本的 build 字段
+          # 1. 从 JSON 提取 build 字段，并清理掉 “AI-” 前缀
           RELEASES_JSON=$(curl -sL https://jb.gg/android-studio-releases-list.json)
-          BUILD=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
+          RAW_BUILD=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
             '.content.item[] | select(.version == $ver) | .build // empty')
+          BUILD="${RAW_BUILD#AI-}"   # 去掉开头的 “AI-”
+          echo "清理后的构建号: $BUILD"
           
-          if [[ -z "$BUILD" ]]; then
-            echo "❌ 无法从 JSON 中提取构建号 (build) for version $VERSION"
-            exit 1
-          fi
-          echo "使用构建号: $BUILD"
-          
-          # 优先使用 redirector.gvt1.com，它通常能正确重定向
+          # 2. 优先尝试基于清理后构建号的直链
           URL_PRIMARY="https://redirector.gvt1.com/edgedl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
-          # 备用直链
-          URL_FALLBACK="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
-          
           echo "尝试下载 (主): $URL_PRIMARY"
+          
           if wget -q -O android-studio.tar.gz "$URL_PRIMARY"; then
             echo "✅ 下载成功 (redirector)"
           else
-            echo "⚠️ 主链接失败，尝试备用直链..."
-            echo "尝试下载 (备): $URL_FALLBACK"
-            wget -q -O android-studio.tar.gz "$URL_FALLBACK" || {
-              echo "❌ 所有下载链接均失败。"
+            echo "⚠️ 基于构建号的直链失败，尝试从官方发布页动态解析..."
+            
+            # 3. 回退方案：抓取对应版本的发布页，提取真实的下载链接
+            #    不同版本的发布页路径可能不同，这里尝试通用模式
+            RELEASE_PAGE="https://developer.android.com/studio/releases/past-releases#android-studio-${VERSION//./-}"
+            echo "尝试从发布页解析: $RELEASE_PAGE"
+            
+            # 抓取页面，寻找以 .tar.gz 结尾的 Linux 下载链接
+            REAL_URL=$(curl -sL "$RELEASE_PAGE" \
+              | grep -oE 'https://[^"]*android-studio[^"]*linux[^"]*\.tar\.gz' \
+              | head -n 1)
+            
+            if [[ -n "$REAL_URL" ]]; then
+              echo "解析到真实链接: $REAL_URL"
+              wget -q -O android-studio.tar.gz "$REAL_URL" || {
+                echo "❌ 真实链接下载失败。"
+                exit 1
+              }
+            else
+              echo "❌ 无法从发布页解析出下载链接，所有下载途径均失败。"
               exit 1
-            }
+            fi
           fi
           
-          # 校验文件大小，避免下载到错误页面
+          # 校验文件大小
           FILE_SIZE=$(stat -c%s android-studio.tar.gz)
           if [[ "$FILE_SIZE" -lt 100000000 ]]; then
             echo "❌ 下载文件过小 (${FILE_SIZE} 字节)，内容可能无效。"
