@@ -154,16 +154,31 @@ jobs:
           mkdir -p staging/opt
           tar -xzf android-studio.tar.gz -C staging/opt
           
-          # 使用 fpm 将 /opt 下的目录打包为 .deb
+          # 👇 新增：生成 .desktop 快捷方式文件并放入打包目录
+          mkdir -p staging/usr/share/applications
+          cat > staging/usr/share/applications/android-studio.desktop <<EOF
+          [Desktop Entry]
+          Version=1.0
+          Type=Application
+          Name=Android Studio
+          Icon=/opt/android-studio/bin/studio.png
+          Exec=/opt/android-studio/bin/studio.sh %f
+          Comment=The Android IDE
+          Categories=Development;IDE;
+          Terminal=false
+          StartupWMClass=jetbrains-studio
+          EOF
+          
+          # 打包时把 usr 和 opt 一起打进去
           fpm -s dir -t deb \
             -n android-studio \
             -v "$VERSION" \
-            --prefix /opt \
-            -C staging/opt \
+            --prefix / \
+            -C staging \
             --depends default-jdk \
             -p "android-studio_${VERSION}_amd64.deb" \
-            .
-
+            opt usr
+            
       - name: Upload deb artifact
         if: steps.version_check.outputs.should_build == 'true'
         uses: actions/upload-artifact@v4
