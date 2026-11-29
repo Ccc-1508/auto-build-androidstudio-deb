@@ -84,32 +84,39 @@ jobs:
         if: steps.version_check.outputs.should_build == 'true'
         run: |
           VERSION="${{ steps.version_check.outputs.latest_version }}"
-          BUILD="${{ steps.version_check.outputs.latest_build }}"
           
-          # 构建下载 URL。优先使用包含 build 字段的完整格式：
-          #   https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz
-          # 如果该格式不适用，回退到简化格式：
-          #   https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-${VERSION}-linux.tar.gz
+          # 重新从 JSON 中精确提取该版本的 build 字段
+          RELEASES_JSON=$(curl -sL https://jb.gg/android-studio-releases-list.json)
+          BUILD=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
+            '.content.item[] | select(.version == $ver) | .build // empty')
           
-          URL_FULL="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
-          URL_SIMPLE="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-${VERSION}-linux.tar.gz"
+          if [[ -z "$BUILD" ]]; then
+            echo "❌ 无法从 JSON 中提取构建号 (build) for version $VERSION"
+            exit 1
+          fi
+          echo "使用构建号: $BUILD"
           
-          echo "尝试下载: $URL_FULL"
-          if wget -q -O android-studio.tar.gz "$URL_FULL"; then
-            echo "✅ 成功下载（完整格式）"
+          # 优先使用 redirector.gvt1.com，它通常能正确重定向
+          URL_PRIMARY="https://redirector.gvt1.com/edgedl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
+          # 备用直链
+          URL_FALLBACK="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
+          
+          echo "尝试下载 (主): $URL_PRIMARY"
+          if wget -q -O android-studio.tar.gz "$URL_PRIMARY"; then
+            echo "✅ 下载成功 (redirector)"
           else
-            echo "⚠️ 完整格式下载失败，尝试简化格式..."
-            echo "尝试下载: $URL_SIMPLE"
-            wget -q -O android-studio.tar.gz "$URL_SIMPLE" || {
-              echo "❌ 两种格式均下载失败，请检查版本号或网络。"
+            echo "⚠️ 主链接失败，尝试备用直链..."
+            echo "尝试下载 (备): $URL_FALLBACK"
+            wget -q -O android-studio.tar.gz "$URL_FALLBACK" || {
+              echo "❌ 所有下载链接均失败。"
               exit 1
             }
           fi
           
-          # 检查下载文件是否有效（至少大于 100MB）
+          # 校验文件大小，避免下载到错误页面
           FILE_SIZE=$(stat -c%s android-studio.tar.gz)
           if [[ "$FILE_SIZE" -lt 100000000 ]]; then
-            echo "❌ 下载的文件过小（${FILE_SIZE} 字节），可能不是有效的 Android Studio 压缩包。"
+            echo "❌ 下载文件过小 (${FILE_SIZE} 字节)，内容可能无效。"
             exit 1
           fi
           echo "✅ 下载完成，文件大小: ${FILE_SIZE} 字节"
