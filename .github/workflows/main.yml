@@ -84,46 +84,52 @@ jobs:
         if: steps.version_check.outputs.should_build == 'true'
         run: |
           VERSION="${{ steps.version_check.outputs.latest_version }}"
-          
-          # 1. 从 JSON 提取 build 字段，并清理掉 “AI-” 前缀
+
+          # 1. 从 JSON 获取该版本的 name 字段
           RELEASES_JSON=$(curl -sL https://jb.gg/android-studio-releases-list.json)
-          RAW_BUILD=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
-            '.content.item[] | select(.version == $ver) | .build // empty')
-          BUILD="${RAW_BUILD#AI-}"   # 去掉开头的 “AI-”
-          echo "清理后的构建号: $BUILD"
-          
-          # 2. 优先尝试基于清理后构建号的直链
-          URL_PRIMARY="https://redirector.gvt1.com/edgedl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
-          echo "尝试下载 (主): $URL_PRIMARY"
-          
-          if wget -q -O android-studio.tar.gz "$URL_PRIMARY"; then
-            echo "✅ 下载成功 (redirector)"
-          else
-            echo "⚠️ 基于构建号的直链失败，尝试从官方发布页动态解析..."
-            
-            # 3. 回退方案：抓取对应版本的发布页，提取真实的下载链接
-            #    不同版本的发布页路径可能不同，这里尝试通用模式
-            RELEASE_PAGE="https://developer.android.com/studio/releases/past-releases#android-studio-${VERSION//./-}"
-            echo "尝试从发布页解析: $RELEASE_PAGE"
-            
-            # 抓取页面，寻找以 .tar.gz 结尾的 Linux 下载链接
-            REAL_URL=$(curl -sL "$RELEASE_PAGE" \
-              | grep -oE 'https://[^"]*android-studio[^"]*linux[^"]*\.tar\.gz' \
+          RAW_NAME=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
+            '.content.item[] | select(.version == $ver) | .name // empty')
+          echo "版本名称: $RAW_NAME"
+
+          if [[ -z "$RAW_NAME" ]]; then
+            echo "❌ 无法获取版本名称"
+            exit 1
+          fi
+
+          # 2. 推导 codename: "Android Studio Rabbit 2 Patch 2" -> "rabbit2-patch2"
+          CODENAME="${RAW_NAME#Android Studio }"
+          CODENAME=$(echo "$CODENAME" | sed 's/ \([0-9]\)/\1/g')
+          CODENAME=$(echo "$CODENAME" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')
+          echo "推导的 codename: $CODENAME"
+
+          FILENAME="android-studio-${CODENAME}-linux.tar.gz"
+
+          # 3. 使用你确认的真实域名下载
+          URL="https://edgedl.me.gvt1.com/android/studio/ide-zips/${VERSION}/${FILENAME}"
+          echo "尝试下载: $URL"
+
+          if ! wget -q -O android-studio.tar.gz "$URL"; then
+            echo "⚠️ 直接下载失败，尝试从官方 archive 页面解析真实链接..."
+
+            # 4. 兜底：从 archive 页面抓取包含该版本号的 .tar.gz 链接
+            ARCHIVE_PAGE="https://developer.android.com/studio/archive"
+            REAL_URL=$(curl -sL "$ARCHIVE_PAGE" \
+              | grep -oE "https://[^\"']*${VERSION}[^\"']*linux[^\"']*\.tar\.gz" \
               | head -n 1)
-            
+
             if [[ -n "$REAL_URL" ]]; then
               echo "解析到真实链接: $REAL_URL"
               wget -q -O android-studio.tar.gz "$REAL_URL" || {
-                echo "❌ 真实链接下载失败。"
+                echo "❌ 真实链接下载失败"
                 exit 1
               }
             else
-              echo "❌ 无法从发布页解析出下载链接，所有下载途径均失败。"
+              echo "❌ 无法解析出下载链接，所有途径均失败。"
               exit 1
             fi
           fi
-          
-          # 校验文件大小
+
+          # 5. 校验文件大小
           FILE_SIZE=$(stat -c%s android-studio.tar.gz)
           if [[ "$FILE_SIZE" -lt 100000000 ]]; then
             echo "❌ 下载文件过小 (${FILE_SIZE} 字节)，内容可能无效。"
