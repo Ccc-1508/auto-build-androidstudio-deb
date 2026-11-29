@@ -187,6 +187,34 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Build APT repository index
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          mkdir -p apt-repo
+          cp *.deb apt-repo/
+          cd apt-repo
+          # 生成 Packages 和 Packages.gz
+          dpkg-scanpackages . /dev/null > Packages
+          gzip -9c Packages > Packages.gz
+          cd ..
+
+      - name: Upload APT repo to stable release
+        if: steps.version_check.outputs.should_build == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: stable
+          name: APT Repository (stable)
+          body: |
+            最新 Android Studio Debian 包及 APT 索引。
+            版本：${{ steps.version_check.outputs.latest_version }}
+          files: |
+            apt-repo/*.deb
+            apt-repo/Packages
+            apt-repo/Packages.gz
+          overwrite_files: true   # 覆盖同名文件，确保索引更新
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Update version file
         if: steps.version_check.outputs.should_build == 'true'
         run: |
@@ -196,10 +224,3 @@ jobs:
           git add version.txt
           git commit -m "chore: bump Android Studio version to ${{ steps.version_check.outputs.latest_version }}"
           git push
-          
-      - name: Build APT Repository
-        uses: Ccc-1508/auto-build-androidstudio-deb@v1   # 示例，请核对实际 Action 名称
-        with:
-          sources: "github.com/Ccc-1508/auto-build-androidstudio-deb"
-          # 将索引文件发布到一个固定的 tag，例如 "stable"
-          to: "github.com/Ccc-1508/auto-build-androidstudio-deb/releases/tag/stable"
