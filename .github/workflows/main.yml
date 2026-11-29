@@ -75,7 +75,7 @@ jobs:
         run: |
           VERSION="${{ steps.version_check.outputs.latest_version }}"
 
-          # 1. 从 JSON 获取该版本的 name 字段
+          # 1. 从 JSON 获取 name 字段
           RELEASES_JSON=$(curl -sL https://jb.gg/android-studio-releases-list.json)
           RAW_NAME=$(echo "$RELEASES_JSON" | jq -r --arg ver "$VERSION" \
             '.content.item[] | select(.version == $ver) | .name // empty')
@@ -86,22 +86,42 @@ jobs:
             exit 1
           fi
 
-          # 2. 推导 codename: "Android Studio Rabbit 2 Patch 2" -> "rabbit2-patch2"
-          CODENAME="${RAW_NAME#Android Studio }"
-          CODENAME=$(echo "$CODENAME" | sed 's/ \([0-9]\)/\1/g')
-          CODENAME=$(echo "$CODENAME" | tr ' ' '-' | tr '[:upper:]' '[:lower:]')
+          # 2. 去掉 "Android Studio " 前缀
+          NAME_BODY="${RAW_NAME#Android Studio }"
+
+          # 3. 去掉管道符及其后的纯版本号，例如 " | 2026.2.2"
+          NAME_BODY=$(echo "$NAME_BODY" | sed -E 's/ \| [0-9]+\.[0-9]+\.[0-9]+//')
+          echo "清理后的名称: $NAME_BODY"
+
+          # 4. 提取代号部分（第一个单词，可能带数字，如 "Rabbit 2" / "Giraffe"）
+          CODENAME_PART=$(echo "$NAME_BODY" \
+            | grep -oE '^[A-Za-z]+( [0-9]+)?' \
+            | tr -d ' ' \
+            | tr '[:upper:]' '[:lower:]')
+
+          # 5. 提取补丁/预览标识（如 "Patch 3" / "Canary 3"）
+          PATCH_PART=$(echo "$NAME_BODY" \
+            | grep -oiE '(Patch|Canary) [0-9]+' \
+            | tr -d ' ' \
+            | tr '[:upper:]' '[:lower:]')
+
+          # 6. 拼接 codename
+          if [[ -n "$PATCH_PART" ]]; then
+            CODENAME="${CODENAME_PART}-${PATCH_PART}"
+          else
+            CODENAME="$CODENAME_PART"
+          fi
           echo "推导的 codename: $CODENAME"
 
           FILENAME="android-studio-${CODENAME}-linux.tar.gz"
 
-          # 3. 使用你确认的真实域名下载
+          # 7. 下载（域名使用你确认过的 edgedl.me.gvt1.com）
           URL="https://edgedl.me.gvt1.com/android/studio/ide-zips/${VERSION}/${FILENAME}"
           echo "尝试下载: $URL"
 
           if ! wget -q -O android-studio.tar.gz "$URL"; then
-            echo "⚠️ 直接下载失败，尝试从官方 archive 页面解析真实链接..."
+            echo "⚠️ 直接下载失败，尝试从官方 archive 页面解析..."
 
-            # 4. 兜底：从 archive 页面抓取包含该版本号的 .tar.gz 链接
             ARCHIVE_PAGE="https://developer.android.com/studio/archive"
             REAL_URL=$(curl -sL "$ARCHIVE_PAGE" \
               | grep -oE "https://[^\"']*${VERSION}[^\"']*linux[^\"']*\.tar\.gz" \
@@ -119,7 +139,7 @@ jobs:
             fi
           fi
 
-          # 5. 校验文件大小
+          # 8. 校验文件大小
           FILE_SIZE=$(stat -c%s android-studio.tar.gz)
           if [[ "$FILE_SIZE" -lt 100000000 ]]; then
             echo "❌ 下载文件过小 (${FILE_SIZE} 字节)，内容可能无效。"
