@@ -1,0 +1,137 @@
+name: Auto Build Android Studio Deb
+
+on:
+  workflow_dispatch:        # 支持在 GitHub 页面手动点击触发
+  schedule:
+    - cron: '0 6 * * *'     # 每天 UTC 时间 06:00 自动检查一次
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for new stable release
+        id: version_check
+        run: |
+          # 1. 获取 JetBrains 官方的版本列表 JSON
+          RELEASES_JSON=$(curl -sL https://jb.gg/android-studio-releases-list.json)
+          
+          # 2. 使用 jq 筛选出稳定版（Release 或 Patch）中版本号最高的一个
+          #    参考 Nixpkgs 脚本的筛选逻辑
+          LATEST_VERSION=$(echo "$RELEASES_JSON" \
+            | jq -r '.content.item[] | select(.channel == "Release" or .channel == "Patch") | .version' \
+            | sort --version-sort \
+            | tail -n 1)
+
+          if [[ -z "$LATEST_VERSION" ]]; then
+            echo "❌ 无法从 JSON 中解析出版本号，请检查数据源是否可用。"
+            exit 1
+          fi
+          echo "latest_version=$LATEST_VERSION" >> "$GITHUB_OUTPUT"
+
+          # 3. 从 JSON 中提取该版本对应的 build 字段（用于拼接下载链接）
+          #    注意：JSON 中可能不直接包含 build 字段，而是包含在 name 或其它字段中。
+          #    这里尝试提取 “build” 字段；如果失败，则回退到从 version 本身推断。
+          LATEST_BUILD=$(echo "$RELEASES_JSON" \
+            | jq -r --arg ver "$LATEST_VERSION" \
+              '.content.item[] | select(.version == $ver) | .build // empty')
+          
+          if [[ -z "$LATEST_BUILD" ]]; then
+            # 如果 JSON 中没有直接的 build 字段，尝试使用 version 本身作为 fallback
+            LATEST_BUILD="$LATEST_VERSION"
+          fi
+          echo "latest_build=$LATEST_BUILD" >> "$GITHUB_OUTPUT"
+
+          # 4. 与仓库中记录的 version.txt 比较
+          if [[ -f version.txt ]]; then
+            CURRENT_VERSION=$(cat version.txt)
+          else
+            CURRENT_VERSION="0"
+          fi
+          echo "current_version=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
+
+          if [[ "$LATEST_VERSION" != "$CURRENT_VERSION" ]]; then
+            echo "🎉 发现新版本: $CURRENT_VERSION -> $LATEST_VERSION"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "✅ 已是最新版本: $LATEST_VERSION"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update version file
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          echo "${{ steps.version_check.outputs.latest_version }}" > version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git commit -m "chore: bump Android Studio version to ${{ steps.version_check.outputs.latest_version }}"
+          git push
+
+      - name: Install packaging dependencies
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ruby ruby-dev build-essential
+          sudo gem install fpm
+
+      - name: Download Android Studio archive
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          VERSION="${{ steps.version_check.outputs.latest_version }}"
+          BUILD="${{ steps.version_check.outputs.latest_build }}"
+          
+          # 构建下载 URL。优先使用包含 build 字段的完整格式：
+          #   https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz
+          # 如果该格式不适用，回退到简化格式：
+          #   https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-${VERSION}-linux.tar.gz
+          
+          URL_FULL="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-ide-${BUILD}-linux.tar.gz"
+          URL_SIMPLE="https://dl.google.com/dl/android/studio/ide-zips/${VERSION}/android-studio-${VERSION}-linux.tar.gz"
+          
+          echo "尝试下载: $URL_FULL"
+          if wget -q -O android-studio.tar.gz "$URL_FULL"; then
+            echo "✅ 成功下载（完整格式）"
+          else
+            echo "⚠️ 完整格式下载失败，尝试简化格式..."
+            echo "尝试下载: $URL_SIMPLE"
+            wget -q -O android-studio.tar.gz "$URL_SIMPLE" || {
+              echo "❌ 两种格式均下载失败，请检查版本号或网络。"
+              exit 1
+            }
+          fi
+          
+          # 检查下载文件是否有效（至少大于 100MB）
+          FILE_SIZE=$(stat -c%s android-studio.tar.gz)
+          if [[ "$FILE_SIZE" -lt 100000000 ]]; then
+            echo "❌ 下载的文件过小（${FILE_SIZE} 字节），可能不是有效的 Android Studio 压缩包。"
+            exit 1
+          fi
+          echo "✅ 下载完成，文件大小: ${FILE_SIZE} 字节"
+
+      - name: Extract and package with fpm
+        if: steps.version_check.outputs.should_build == 'true'
+        run: |
+          VERSION="${{ steps.version_check.outputs.latest_version }}"
+          mkdir -p staging/opt
+          tar -xzf android-studio.tar.gz -C staging/opt
+          
+          # 使用 fpm 将 /opt 下的目录打包为 .deb
+          fpm -s dir -t deb \
+            -n android-studio \
+            -v "$VERSION" \
+            --prefix /opt \
+            -C staging/opt \
+            --depends default-jdk \
+            -p "android-studio_${VERSION}_amd64.deb" \
+            .
+
+      - name: Upload deb artifact
+        if: steps.version_check.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-studio-deb-${{ steps.version_check.outputs.latest_version }}
+          path: "*.deb"
+          if-no-files-found: error
