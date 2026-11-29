@@ -196,3 +196,10 @@ jobs:
           git add version.txt
           git commit -m "chore: bump Android Studio version to ${{ steps.version_check.outputs.latest_version }}"
           git push
+          
+      - name: Build APT Repository
+        uses: Ccc-1508/auto-build-androidstudio-deb@v1   # 示例，请核对实际 Action 名称
+        with:
+          sources: "github.com/Ccc-1508/auto-build-androidstudio-deb"
+          # 将索引文件发布到一个固定的 tag，例如 "stable"
+          to: "github.com/Ccc-1508/auto-build-androidstudio-deb/releases/tag/stable"
